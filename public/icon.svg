@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Replace this SVG (and re-generate the PNGs in public/) to customize the CraftMatrix icon -->
+  <rect width="512" height="512" fill="#0A0E17" />
+  <rect x="48" y="48" width="416" height="416" fill="#111724" stroke="#1E293B" stroke-width="12" />
+
+  <!-- Minimal 3x3 CraftMatrix block grid -->
+  <!-- Row 1 -->
+  <rect x="116" y="116" width="80" height="80" fill="#10B981" />
+  <rect x="216" y="116" width="80" height="80" fill="#1E293B" />
+  <rect x="316" y="116" width="80" height="80" fill="#10B981" fill-opacity="0.7" />
+  <!-- Row 2 -->
+  <rect x="116" y="216" width="80" height="80" fill="#1E293B" />
+  <rect x="216" y="216" width="80" height="80" fill="#34D399" />
+  <rect x="316" y="216" width="80" height="80" fill="#1E293B" />
+  <!-- Row 3 -->
+  <rect x="116" y="316" width="80" height="80" fill="#10B981" fill-opacity="0.7" />
+  <rect x="216" y="316" width="80" height="80" fill="#1E293B" />
+  <rect x="316" y="316" width="80" height="80" fill="#10B981" />
+</svg>

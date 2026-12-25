@@ -1,0 +1,5 @@
+# craftmatrix-server configuration
+# Paste the Bridge WebSocket URL and Server Secret Token from:
+# CraftMatrix -> Servers -> [Server] -> craftmatrix-server
+bridge-url: "ws://127.0.0.1:3000/node-bridge"
+node-token: ""

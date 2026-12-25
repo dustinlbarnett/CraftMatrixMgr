@@ -1,0 +1,41 @@
+services:
+  craftmatrix:
+    image: ghcr.io/dustinlbarnett/craftmatrix:${CRAFTMATRIX_TAG:-latest}
+    container_name: craftmatrix
+    restart: unless-stopped
+    ports:
+      - "${CRAFTMATRIX_PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      CRAFTMATRIX_NETWORK: ${CRAFTMATRIX_NETWORK:-craftmatrix-net}
+      CRAFTMATRIX_INTERNAL_URL: ${CRAFTMATRIX_INTERNAL_URL:-http://craftmatrix:3000}
+      CRAFTMATRIX_PUBLIC_PORT: ${CRAFTMATRIX_PUBLIC_PORT:-25565}
+    volumes:
+      # Persists config.json, SQLite telemetry/logs, and downloaded plugin JARs
+      - craftmatrix_data:/app/data
+      # Required for creating/removing Velocity, Paper Lobby, and Minecraft server containers
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Podman rootful alternative (comment out Docker line above and uncomment below):
+      # - /run/podman/podman.sock:/var/run/docker.sock:ro,Z
+    networks:
+      - craftmatrix-net
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+networks:
+  craftmatrix-net:
+    name: ${CRAFTMATRIX_NETWORK:-craftmatrix-net}
+
+volumes:
+  craftmatrix_data:

@@ -1,0 +1,7 @@
+name: craftmatrix-server
+version: 0.1
+main: dev.craftmatrix.nodebridge.CraftMatrixNodeBridgePlugin
+api-version: '1.20'
+folia-supported: true
+authors: [CraftMatrix]
+description: Authenticated live console, command, and remote config bridge for CraftMatrix

@@ -1,0 +1,793 @@
+import { useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  ArrowUpCircle,
+  Check,
+  CheckCircle2,
+  Compass,
+  Copy,
+  Download,
+  Link2,
+  PauseCircle,
+  Plus,
+  RefreshCw,
+  Server,
+  ShieldCheck,
+} from 'lucide-react';
+import type {
+  BootstrapCorePayload,
+  ProvisionProgressEvent,
+  VelocityDashboardState,
+} from '../types/velocity';
+import { CoreBootstrapBanner } from './CoreBootstrapBanner';
+import { TruncatedText } from './TruncatedText';
+
+interface OverviewPanelProps {
+  state: VelocityDashboardState;
+  provisionLogs: ProvisionProgressEvent[];
+  onRefreshRuntime: () => Promise<unknown>;
+  onBootstrapCore: (payload: BootstrapCorePayload) => Promise<unknown>;
+  onProbeProxy: () => Promise<unknown>;
+  onPingNode: (id: string) => Promise<unknown>;
+  onNavigate: (tab: 'nodes' | 'hosts' | 'players' | 'plugins' | 'portals' | 'settings') => void;
+  onOpenVelocityDetail: (tab?: 'console' | 'bridge' | 'toml') => void;
+  onOpenNodeDetail: (nodeId: string, tab?: 'console' | 'bridge' | 'config') => void;
+  onOpenCreateServer: () => void;
+  onRevealBridgeToken: () => Promise<{ token: string; bridgeUrl: string }>;
+  onDownloadBridgeAsset: (kind: 'jar' | 'bundle' | 'config', filename: string) => Promise<void>;
+}
+
+export function formatUptime(seconds: number): string {
+  if (seconds <= 0) return '0s';
+  const d = Math.floor(seconds / 86400);
+  const h = Math.floor((seconds % 86400) / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = seconds % 60;
+  if (d > 0) return `${d}d ${h}h ${m}m`;
+  if (h > 0) return `${h}h ${m}m ${s}s`;
+  return `${m}m ${s}s`;
+}
+
+export function OverviewPanel({
+  state,
+  provisionLogs,
+  onRefreshRuntime,
+  onBootstrapCore,
+  onProbeProxy,
+  onPingNode,
+  onNavigate,
+  onOpenVelocityDetail,
+  onOpenNodeDetail,
+  onOpenCreateServer,
+  onRevealBridgeToken,
+  onDownloadBridgeAsset,
+}: OverviewPanelProps) {
+  const {
+    proxyConfigured,
+    config,
+    status,
+    uptimeSeconds,
+    metrics,
+    backends,
+    players,
+    events,
+    lastProbeError,
+    bridge,
+    runtime,
+    hosts = [],
+    coreStack,
+    portals = [],
+  } = state;
+  const activePortalsCount = portals.filter((p) => p.enabled).length;
+  const anyHostAvailable = hosts.length > 0 ? hosts.some((h) => h.status.available) : Boolean(runtime?.available);
+  const canCreateServers = Boolean(anyHostAvailable && coreStack?.initialized);
+
+  const [probingProxy, setProbingProxy] = useState(false);
+  const [pingingNodeId, setPingingNodeId] = useState<string | null>(null);
+  const [copiedItem, setCopiedItem] = useState<'url' | 'token' | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
+  const [downloadingKind, setDownloadingKind] = useState<'jar' | 'bundle' | 'config' | null>(null);
+
+  const handleCopyUrl = async () => {
+    setCopyError(null);
+    try {
+      await navigator.clipboard.writeText(bridge.bridgeUrl);
+      setCopiedItem('url');
+      window.setTimeout(() => setCopiedItem((prev) => (prev === 'url' ? null : prev)), 2000);
+    } catch {
+      setCopyError('Clipboard unavailable — open your Velocity server under Servers to copy manually.');
+    }
+  };
+
+  const handleCopyToken = async () => {
+    setCopyError(null);
+    try {
+      const { token } = await onRevealBridgeToken();
+      await navigator.clipboard.writeText(token);
+      setCopiedItem('token');
+      window.setTimeout(() => setCopiedItem((prev) => (prev === 'token' ? null : prev)), 2000);
+    } catch (err) {
+      setCopyError(err instanceof Error ? err.message : 'Unable to copy bridge token');
+    }
+  };
+
+  const handleDownload = async (kind: 'jar' | 'bundle' | 'config', filename: string) => {
+    setDownloadingKind(kind);
+    try {
+      await onDownloadBridgeAsset(kind, filename);
+    } finally {
+      setDownloadingKind(null);
+    }
+  };
+
+  const handlePingProxy = async () => {
+    setProbingProxy(true);
+    try {
+      await onProbeProxy();
+    } finally {
+      setProbingProxy(false);
+    }
+  };
+
+  const handlePingBackend = async (id: string) => {
+    setPingingNodeId(id);
+    try {
+      await onPingNode(id);
+    } finally {
+      setPingingNodeId(null);
+    }
+  };
+
+  // Fleet-wide server status across configured Velocity proxy + all added Minecraft servers
+  const totalServersCount = (proxyConfigured ? 1 : 0) + backends.length;
+  const velocityReachable = proxyConfigured && status === 'online';
+  const onlineBackendsCount = backends.filter((b) => b.status === 'online').length;
+  const degradedBackendsCount = backends.filter((b) => b.status === 'degraded').length;
+  const reachableBackendsCount = onlineBackendsCount + degradedBackendsCount;
+  const onlineServersCount = (velocityReachable ? 1 : 0) + reachableBackendsCount;
+  const offlineServersCount = totalServersCount - onlineServersCount;
+
+  const fleetStatusMeta = (() => {
+    if (totalServersCount === 0) {
+      return {
+        label: 'No Servers',
+        color: 'text-slate-600 dark:text-slate-400',
+        Icon: Server,
+      };
+    }
+    if (onlineServersCount === totalServersCount) {
+      return {
+        label: 'All Online',
+        color: 'text-emerald-600 dark:text-emerald-400',
+        Icon: CheckCircle2,
+      };
+    }
+    if (status === 'paused' && backends.length === 0) {
+      return {
+        label: 'Paused',
+        color: 'text-slate-600 dark:text-slate-400',
+        Icon: PauseCircle,
+      };
+    }
+    if (onlineServersCount > 0) {
+      return {
+        label: 'Partial Online',
+        color: 'text-amber-600 dark:text-amber-400',
+        Icon: AlertTriangle,
+      };
+    }
+    return {
+      label: status === 'pending' ? 'Checking' : 'Offline',
+      color: status === 'pending' ? 'text-amber-600 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400',
+      Icon: status === 'pending' ? RefreshCw : AlertTriangle,
+    };
+  })();
+  const FleetStatusIcon = fleetStatusMeta.Icon;
+
+  // Total connected players across proxy / added servers without double-counting proxied players
+  const backendPlayersTotal = backends.reduce(
+    (sum, b) => sum + (b.status !== 'offline' ? b.onlinePlayers : 0),
+    0
+  );
+  const backendMaxTotal = backends.reduce((sum, b) => sum + (b.maxPlayers || 0), 0);
+  const totalConnectedPlayers =
+    proxyConfigured && status === 'online'
+      ? Math.max(metrics.onlinePlayers, backendPlayersTotal)
+      : backendPlayersTotal;
+  const totalMaxPlayers =
+    proxyConfigured && metrics.maxPlayers > 0 ? metrics.maxPlayers : backendMaxTotal;
+  const capacityPct =
+    totalMaxPlayers > 0
+      ? Math.min(100, Math.round((totalConnectedPlayers / totalMaxPlayers) * 100))
+      : 0;
+
+  // Bridge connections across configured Velocity + added Minecraft servers
+  const connectedNodeBridges = backends.filter((b) => b.nodeBridge?.connected).length;
+  const connectedBridgesCount = (proxyConfigured && bridge.connected ? 1 : 0) + connectedNodeBridges;
+
+  const proxyStatusRow = {
+    online: { label: 'Online', className: 'text-emerald-600 dark:text-emerald-400' },
+    pending: { label: 'Checking', className: 'text-amber-600 dark:text-amber-400' },
+    paused: { label: 'Paused', className: 'text-slate-500 dark:text-slate-400' },
+    unreachable: { label: 'Offline', className: 'text-rose-600 dark:text-rose-400' },
+  }[status];
+
+  return (
+    <div className="space-y-6">
+      <CoreBootstrapBanner
+        runtime={runtime}
+        hosts={hosts}
+        coreStack={coreStack}
+        provisionLogs={provisionLogs}
+        onRefreshRuntime={onRefreshRuntime}
+        onBootstrapCore={onBootstrapCore}
+        onOpenHosts={() => onNavigate('hosts')}
+      />
+
+      {anyHostAvailable && coreStack?.initialized && (
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 bg-white dark:bg-[#111724] border border-slate-200 dark:border-slate-800/90 text-xs text-slate-600 dark:text-slate-400">
+          <div className="flex flex-wrap items-center gap-2">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span className="font-medium text-slate-800 dark:text-slate-200">
+              {coreStack.hostName || 'Local Host'}
+            </span>
+            <span>·</span>
+            <span className="font-mono">{coreStack.networkName}</span>
+            <span>·</span>
+            <span className="font-mono">{coreStack.proxyImage}</span>
+            <span>·</span>
+            <span className="font-mono">:{coreStack.publicPort}</span>
+          </div>
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => onNavigate('portals')}
+              className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Compass className="w-3.5 h-3.5" />
+              Portals ({activePortalsCount})
+            </button>
+            <button
+              type="button"
+              onClick={onOpenCreateServer}
+              className="inline-flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Create Server
+            </button>
+          </div>
+        </div>
+      )}
+
+      {proxyConfigured && !bridge.connected && (
+        <div className="bg-white dark:bg-[#111724] border border-amber-300/80 dark:border-amber-700/60 p-5 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="space-y-1 max-w-2xl">
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                <Link2 className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                <span>Pair Your Velocity Server with craftmatrix-proxy</span>
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                Install <span className="font-mono">craftmatrix-proxy</span> in your Velocity <span className="font-mono">plugins/</span> directory and place <span className="font-mono">config.properties</span> inside <span className="font-mono">plugins/craftmatrix-proxy/</span> to enable full server control (live console, player kick/transfer, plugin deployment, and config reload).
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onOpenVelocityDetail('bridge')}
+              className="text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Configure craftmatrix-proxy →
+            </button>
+          </div>
+
+          {copyError && (
+            <div className="text-xs text-rose-700 dark:text-rose-300">{copyError}</div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2">
+            {bridge.hasPrebuiltJar && (
+              <button
+                type="button"
+                disabled={downloadingKind !== null}
+                onClick={() => handleDownload('jar', 'craftmatrix-proxy.jar')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white transition-colors cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                {downloadingKind === 'jar' ? 'Downloading...' : 'Download Plugin JAR'}
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={downloadingKind !== null}
+              onClick={() => handleDownload('bundle', 'craftmatrix-proxy-kit.zip')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                bridge.hasPrebuiltJar
+                  ? 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200'
+                  : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+              } disabled:opacity-60`}
+            >
+              <Download className="w-3.5 h-3.5" />
+              {downloadingKind === 'bundle' ? 'Packing ZIP...' : 'Download craftmatrix-proxy Kit (.zip)'}
+            </button>
+            <button
+              type="button"
+              disabled={downloadingKind !== null}
+              onClick={() => handleDownload('config', 'config.properties')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-60 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 transition-colors cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              config.properties
+            </button>
+            <button
+              type="button"
+              onClick={handleCopyUrl}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 transition-colors cursor-pointer"
+            >
+              {copiedItem === 'url' ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+              {copiedItem === 'url' ? 'Copied URL' : 'Copy Bridge URL'}
+            </button>
+            <button
+              type="button"
+              onClick={handleCopyToken}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 transition-colors cursor-pointer"
+            >
+              {copiedItem === 'token' ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+              {copiedItem === 'token' ? 'Copied Token' : 'Copy Bridge Token'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {proxyConfigured && lastProbeError && status === 'unreachable' && (
+        <div className="flex items-center justify-between gap-4 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/60 px-4 py-3 text-sm text-rose-800 dark:text-rose-200">
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+            <span>
+              Velocity proxy unreachable at <span className="font-mono">{config.host}:{config.port}</span>: {lastProbeError}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onOpenVelocityDetail('bridge')}
+            className="text-xs font-medium text-rose-800 dark:text-rose-200 underline underline-offset-4 hover:text-rose-950 dark:hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Velocity Settings
+          </button>
+        </div>
+      )}
+
+      {/* 3-Column Primary KPI Strip */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="bg-white dark:bg-[#111724] border border-slate-200 dark:border-slate-800/90 p-5">
+          <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-400">
+            <span>Servers Online</span>
+            <button
+              type="button"
+              onClick={() => onNavigate('nodes')}
+              className="text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 transition-colors cursor-pointer"
+            >
+              Manage Servers
+            </button>
+          </div>
+          <div className="mt-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-baseline gap-1.5 font-mono tabular-nums">
+              <span className="text-2xl font-semibold text-slate-900 dark:text-slate-100">
+                {onlineServersCount}
+              </span>
+              <span className="text-sm text-slate-500">/ {totalServersCount}</span>
+            </div>
+            <span className={`inline-flex items-center gap-1 text-xs font-medium ${fleetStatusMeta.color}`}>
+              <FleetStatusIcon className="w-3.5 h-3.5 shrink-0" />
+              {fleetStatusMeta.label}
+            </span>
+          </div>
+          <div className="mt-3 text-xs text-slate-600 dark:text-slate-400 truncate">
+            {totalServersCount === 0
+              ? 'No Velocity proxy or Minecraft servers added'
+              : proxyConfigured
+              ? `Velocity: ${proxyStatusRow.label} · ${backends.length} Minecraft ${
+                  backends.length === 1 ? 'server' : 'servers'
+                }${degradedBackendsCount > 0 ? ` · ${degradedBackendsCount} degraded` : ''}`
+              : `${backends.length} Minecraft ${backends.length === 1 ? 'server' : 'servers'}${
+                  degradedBackendsCount > 0 ? ` · ${degradedBackendsCount} degraded` : ''
+                }`}
+          </div>
+        </div>
+
+        <div className="bg-white dark:bg-[#111724] border border-slate-200 dark:border-slate-800/90 p-5">
+          <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-400">
+            <span>Total Connected Players</span>
+            <button
+              type="button"
+              onClick={() => onNavigate('players')}
+              className="text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 transition-colors cursor-pointer"
+            >
+              Manage Players
+            </button>
+          </div>
+          <div className="mt-2 flex items-baseline gap-1.5 font-mono tabular-nums">
+            <span className="text-2xl font-semibold text-slate-900 dark:text-slate-100">
+              {totalConnectedPlayers}
+            </span>
+            <span className="text-sm text-slate-500">/ {totalMaxPlayers}</span>
+          </div>
+          <div className="mt-3 flex items-center gap-3">
+            <div className="flex-1 h-1.5 bg-slate-200 dark:bg-slate-800 overflow-hidden">
+              <div
+                className="h-full bg-emerald-500 transition-all duration-300"
+                style={{ width: `${capacityPct}%` }}
+              />
+            </div>
+            <span className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400">
+              {capacityPct}%
+            </span>
+          </div>
+        </div>
+
+        <div className="bg-white dark:bg-[#111724] border border-slate-200 dark:border-slate-800/90 p-5">
+          <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-400">
+            <span>Bridge Connections</span>
+            <button
+              type="button"
+              onClick={() => onNavigate('nodes')}
+              className="text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 transition-colors cursor-pointer"
+            >
+              Configure Bridges
+            </button>
+          </div>
+          <div className="mt-2 flex items-baseline gap-1.5 font-mono tabular-nums">
+            <span className="text-2xl font-semibold text-slate-900 dark:text-slate-100">
+              {connectedBridgesCount}
+            </span>
+            <span className="text-sm text-slate-500">/ {totalServersCount} paired</span>
+          </div>
+          <div className="mt-3 text-xs text-slate-600 dark:text-slate-400 truncate">
+            {totalServersCount === 0
+              ? 'Add a server to configure bridges'
+              : proxyConfigured
+              ? `Velocity: ${bridge.connected ? 'Online' : 'Offline'} · Nodes: ${connectedNodeBridges}/${backends.length}`
+              : `Nodes: ${connectedNodeBridges}/${backends.length}`}
+          </div>
+        </div>
+      </div>
+
+      {/* Primary Fleet Status Section: Velocity + All Added Minecraft Servers */}
+      <section className="bg-white dark:bg-[#111724] border border-slate-200 dark:border-slate-800/90 overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-2">
+            <Server className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
+            <div>
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                Server Status
+              </h2>
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                Live health, player count, bridge link, and latest response time for every configured server
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-4 text-xs">
+            <span className="font-mono tabular-nums text-slate-600 dark:text-slate-400">
+              {onlineServersCount} online · {offlineServersCount} offline
+            </span>
+            <button
+              type="button"
+              disabled={!canCreateServers}
+              onClick={onOpenCreateServer}
+              className="inline-flex items-center gap-1 font-medium text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Create Server
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('nodes')}
+              className="font-medium text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Open Servers →
+            </button>
+          </div>
+        </div>
+
+        {totalServersCount === 0 ? (
+          <div className="p-8 text-center space-y-4">
+            <div className="space-y-1 max-w-md mx-auto">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Core Velocity proxy &amp; lobby not provisioned yet
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                Initialize the required Velocity proxy and Paper lobby above using your Docker or Podman socket, then create Minecraft server containers directly from the GUI.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                disabled={!canCreateServers}
+                onClick={onOpenCreateServer}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white transition-colors cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Create Server
+              </button>
+            </div>
+          </div>
+        ) : (
+        <>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 dark:border-slate-800/80 text-xs text-slate-600 dark:text-slate-400">
+                <th className="py-3 px-5 font-medium w-[260px] min-w-[260px] max-w-[260px]">Server</th>
+                <th className="py-3 px-3 font-medium">Type</th>
+                <th className="py-3 px-3 font-medium">Endpoint</th>
+                <th className="py-3 px-3 font-medium">Status</th>
+                <th className="py-3 px-3 font-medium">CraftMatrix Plugin</th>
+                <th className="py-3 px-3 font-medium text-right">Players</th>
+                <th className="py-3 px-3 font-medium text-right">Latency</th>
+                <th className="py-3 px-5 font-medium text-right">Check</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800/70">
+              {/* Velocity Proxy Row */}
+              {proxyConfigured && (
+              <tr className="bg-emerald-50/20 dark:bg-emerald-950/10 hover:bg-emerald-50/45 dark:hover:bg-emerald-950/20 transition-colors">
+                <td className="py-3.5 px-5 w-[260px] min-w-[260px] max-w-[260px]">
+                  <button
+                    type="button"
+                    onClick={() => onOpenVelocityDetail('console')}
+                    className="w-full text-left cursor-pointer hover:text-emerald-700 dark:hover:text-emerald-300 transition-colors group"
+                  >
+                    <TruncatedText
+                      text={config.name}
+                      className="font-medium text-slate-900 dark:text-slate-100 group-hover:text-emerald-700 dark:group-hover:text-emerald-300 group-hover:underline underline-offset-4"
+                    />
+                    <TruncatedText
+                      text={
+                        lastProbeError
+                          ? lastProbeError
+                          : config.motd || config.version || 'Velocity Reverse Proxy'
+                      }
+                      className="text-xs text-slate-500"
+                    />
+                  </button>
+                </td>
+                <td className="py-3.5 px-3">
+                  <span className="text-xs font-medium text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                    Velocity Proxy
+                  </span>
+                </td>
+                <td className="py-3.5 px-3 font-mono tabular-nums text-xs text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                  {config.host}:{config.port}
+                </td>
+                <td className="py-3.5 px-3">
+                  <div className={`text-xs font-medium ${proxyStatusRow.className}`}>
+                    {proxyStatusRow.label}
+                  </div>
+                  {status === 'online' && uptimeSeconds > 0 && (
+                    <div className="text-[11px] font-mono tabular-nums text-slate-500">
+                      Up {formatUptime(uptimeSeconds)}
+                    </div>
+                  )}
+                </td>
+                <td className="py-3.5 px-3">
+                  {bridge.connected && bridge.updateAvailable ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenVelocityDetail('bridge')}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-amber-600 dark:text-amber-400 hover:underline font-mono tabular-nums whitespace-nowrap cursor-pointer"
+                    >
+                      <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        v{bridge.pluginVersion ?? '?'} → v{bridge.latestPluginVersion}
+                      </span>
+                    </button>
+                  ) : bridge.connected && bridge.pluginVersion ? (
+                    <div className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400 font-mono tabular-nums whitespace-nowrap">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>v{bridge.pluginVersion} · Up to date</span>
+                    </div>
+                  ) : (
+                    <span className="text-xs text-amber-600 dark:text-amber-400 whitespace-nowrap">
+                      {bridge.connected ? 'Connected' : 'Not connected'}
+                    </span>
+                  )}
+                </td>
+                <td className="py-3.5 px-3 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                  {metrics.onlinePlayers} / {metrics.maxPlayers}
+                </td>
+                <td className="py-3.5 px-3 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                  {status === 'online' && metrics.avgLatencyMs > 0
+                    ? `${metrics.avgLatencyMs.toFixed(1)} ms`
+                    : '—'}
+                </td>
+                <td className="py-3.5 px-5 text-right">
+                  <button
+                    type="button"
+                    disabled={probingProxy}
+                    onClick={handlePingProxy}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-slate-100 hover:bg-slate-200 dark:bg-slate-800/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${probingProxy ? 'animate-spin' : ''}`} />
+                    Ping
+                  </button>
+                </td>
+              </tr>
+              )}
+
+              {/* Added Minecraft Servers */}
+              {backends.map((node) => (
+                <tr key={node.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/25 transition-colors">
+                  <td className="py-3.5 px-5 w-[260px] min-w-[260px] max-w-[260px]">
+                    <button
+                      type="button"
+                      onClick={() => onOpenNodeDetail(node.id, 'console')}
+                      className="w-full text-left cursor-pointer transition-colors group"
+                    >
+                      <TruncatedText
+                        text={node.name}
+                        className="font-medium text-slate-900 dark:text-slate-100 group-hover:text-emerald-700 dark:group-hover:text-emerald-300 group-hover:underline underline-offset-4"
+                      />
+                      <TruncatedText
+                        text={node.lastError ? node.lastError : node.motd || node.version || 'No MOTD'}
+                        className="text-xs text-slate-500"
+                      />
+                    </button>
+                  </td>
+                  <td className="py-3.5 px-3">
+                    <span className="text-xs font-medium text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                      Minecraft Server
+                    </span>
+                  </td>
+                  <td className="py-3.5 px-3 font-mono tabular-nums text-xs text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                    {node.host}:{node.port}
+                  </td>
+                  <td className="py-3.5 px-3">
+                    <span
+                      className={`text-xs font-medium ${
+                        node.status === 'online'
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : node.status === 'degraded'
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'text-rose-600 dark:text-rose-400'
+                      }`}
+                    >
+                      {node.status === 'online' ? 'Online' : node.status === 'degraded' ? 'Degraded' : 'Offline'}
+                    </span>
+                  </td>
+                  <td className="py-3.5 px-3">
+                    {node.nodeBridge?.connected && node.nodeBridge.updateAvailable ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenNodeDetail(node.id, 'bridge')}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-amber-600 dark:text-amber-400 hover:underline font-mono tabular-nums whitespace-nowrap cursor-pointer"
+                      >
+                        <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          v{node.nodeBridge.pluginVersion ?? '?'} → v
+                          {node.nodeBridge.latestPluginVersion}
+                        </span>
+                      </button>
+                    ) : node.nodeBridge?.connected && node.nodeBridge.pluginVersion ? (
+                      <div className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400 font-mono tabular-nums whitespace-nowrap">
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>v{node.nodeBridge.pluginVersion} · Up to date</span>
+                      </div>
+                    ) : (
+                      <span className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                        {node.nodeBridge?.connected ? 'Connected' : 'Not connected'}
+                      </span>
+                    )}
+                  </td>
+                  <td className="py-3.5 px-3 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                    {node.onlinePlayers} / {node.maxPlayers}
+                  </td>
+                  <td className="py-3.5 px-3 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                    {node.status === 'offline' ? '—' : `${node.latencyMs.toFixed(1)} ms`}
+                  </td>
+                  <td className="py-3.5 px-5 text-right">
+                    <button
+                      type="button"
+                      disabled={pingingNodeId === node.id}
+                      onClick={() => handlePingBackend(node.id)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-slate-100 hover:bg-slate-200 dark:bg-slate-800/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${pingingNodeId === node.id ? 'animate-spin' : ''}`} />
+                      Ping
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        {totalServersCount > 0 && backends.length === 0 && (
+          <div className="px-5 py-3.5 border-t border-slate-200/80 dark:border-slate-800/70 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600 dark:text-slate-400">
+            <span>
+              Create containerized Paper, Purpur, Fabric, Forge, NeoForge, or Vanilla servers — they register automatically with Velocity and the Lobby Portal Registry.
+            </span>
+            <button
+              type="button"
+              disabled={!canCreateServers}
+              onClick={onOpenCreateServer}
+              className="font-medium text-emerald-600 dark:text-emerald-400 hover:underline disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Create Server
+            </button>
+          </div>
+        )}
+        </>
+        )}
+      </section>
+
+      {/* Live Event Stream */}
+      <div className="bg-white dark:bg-[#111724] border border-slate-200 dark:border-slate-800/90 overflow-hidden flex flex-col">
+          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800/80 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Activity className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">Live Event Stream</h2>
+            </div>
+            <span className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+              {events.length} events
+            </span>
+          </div>
+
+          <div className="divide-y divide-slate-200/80 dark:divide-slate-800/70 max-h-80 overflow-y-auto flex-1">
+            {events.length === 0 ? (
+              <div className="p-6 text-center text-sm text-slate-500 dark:text-slate-400">
+                No events recorded yet.
+              </div>
+            ) : (
+              events.slice(0, 14).map((evt) => (
+                <div key={evt.id} className="px-5 py-2.5 text-xs flex items-start gap-3">
+                  <span className="font-mono tabular-nums text-slate-500 shrink-0 pt-0.5">
+                    {new Date(evt.timestamp).toLocaleTimeString([], {
+                      hour12: false,
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      second: '2-digit',
+                    })}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <span
+                      className={`font-medium mr-1.5 ${
+                        evt.severity === 'success'
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : evt.severity === 'warning'
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : evt.severity === 'error'
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-sky-600 dark:text-sky-400'
+                      }`}
+                    >
+                      {evt.category.charAt(0).toUpperCase() + evt.category.slice(1)} ·
+                    </span>
+                    <span className="text-slate-700 dark:text-slate-300 break-words">{evt.message}</span>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800/80 flex items-center justify-between text-xs text-slate-600 dark:text-slate-400">
+            <span className="truncate">
+              {bridge.connected
+                ? `${players.length} tracked ${players.length === 1 ? 'player' : 'players'} via Velocity`
+                : connectedNodeBridges > 0
+                ? `${players.length} tracked ${players.length === 1 ? 'player' : 'players'} via craftmatrix-server`
+                : 'Pair craftmatrix-proxy or craftmatrix-server for live player tracking'}
+            </span>
+            <button
+              type="button"
+              onClick={() => onNavigate('players')}
+              className="text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 font-medium whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Players →
+            </button>
+          </div>
+        </div>
+    </div>
+  );
+}

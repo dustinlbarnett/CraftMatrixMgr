@@ -14,10 +14,13 @@ services:
     volumes:
       # Persists config.json, SQLite telemetry/logs, and downloaded plugin JARs
       - craftmatrix_data:/app/data
-      # Required for creating/removing Velocity, Paper Lobby, and Minecraft server containers
+      # Mount local socket to run Velocity, Lobby, and servers on this host.
+      # Comment out if running CraftMatrix as a standalone control plane for remote hosts.
       - /var/run/docker.sock:/var/run/docker.sock
       # Podman rootful alternative (comment out Docker line above and uncomment below):
       # - /run/podman/podman.sock:/var/run/docker.sock:ro,Z
+      # Podman rootless alternative:
+      # - ${XDG_RUNTIME_DIR}/podman/podman.sock:/var/run/docker.sock:ro,Z
     networks:
       - craftmatrix-net
     healthcheck:

@@ -112,7 +112,7 @@ export function SetupWizard({ theme, appVersion, onToggleTheme, onSetupComplete 
               Create Administrator Account
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400">
-              Set a local username and password to secure CraftMatrix. After signing in, you will connect to your Docker or Podman socket to initialize the required Velocity proxy and Paper lobby.
+              Set a local username and password to secure CraftMatrix. After signing in, you will connect a local or remote Docker/Podman host to provision the required Velocity proxy and Paper lobby.
             </p>
           </div>
 
